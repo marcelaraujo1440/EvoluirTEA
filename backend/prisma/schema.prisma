@@ -1,0 +1,571 @@
+// EvoluirTEA Database Schema
+// PostgreSQL via Prisma ORM
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// ENUMS
+// ============================================================
+
+enum Role {
+  ADMIN
+  COORDINATOR
+  THERAPIST
+  EDUCATOR
+}
+
+enum Specialization {
+  ABA
+  OCCUPATIONAL_THERAPY
+  SPEECH_THERAPY
+  PSYCHOLOGY
+  EDUCATION
+  PEDAGOGY
+  OTHER
+}
+
+enum AutismLevel {
+  LEVEL_1
+  LEVEL_2
+  LEVEL_3
+}
+
+enum AgeGroup {
+  EARLY_CHILDHOOD // 0-6
+  CHILDREN        // 7-12
+  TEENAGERS       // 13-17
+}
+
+enum GoalStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  ACHIEVED
+  ON_HOLD
+  DISCONTINUED
+}
+
+enum GoalTimeframe {
+  SHORT_TERM
+  MEDIUM_TERM
+  LONG_TERM
+}
+
+enum SessionStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum ResourceCategory {
+  COGNITIVE
+  COMMUNICATION
+  SOCIAL_SKILLS
+  SENSORY_REGULATION
+  MOTOR_SKILLS
+  DAILY_LIVING
+  ACADEMIC
+  BEHAVIORAL
+}
+
+enum ResourceType {
+  ACTIVITY
+  EXERCISE
+  SOCIAL_STORY
+  VISUAL_SUPPORT
+  PICTOGRAM
+  VISUAL_ROUTINE
+  SENSORY_STRATEGY
+  TEMPLATE
+}
+
+enum DifficultyLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum NotificationType {
+  SESSION_REMINDER
+  GOAL_UPDATE
+  REPORT_READY
+  MESSAGE
+  ALERT
+  SYSTEM
+}
+
+enum AuditAction {
+  LOGIN
+  LOGOUT
+  CREATE
+  READ
+  UPDATE
+  DELETE
+  EXPORT
+  SHARE
+}
+
+// ============================================================
+// USER & AUTHENTICATION
+// ============================================================
+
+model Professional {
+  id                String          @id @default(uuid())
+  email             String          @unique
+  passwordHash      String
+  firstName         String
+  lastName          String
+  role              Role            @default(THERAPIST)
+  specialization    Specialization
+  licenseNumber     String?
+  phone             String?
+  avatarUrl         String?
+  organization      String?
+  bio               String?
+  isActive          Boolean         @default(true)
+  is2FAEnabled      Boolean         @default(false)
+  twoFactorSecret   String?
+  lastLoginAt       DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  // Relations
+  sessions          Session[]
+  goals             Goal[]
+  notes             Note[]
+  messages          Message[]       @relation("SentMessages")
+  receivedMessages  Message[]       @relation("ReceivedMessages")
+  notifications     Notification[]
+  auditLogs         AuditLog[]
+  resources         Resource[]      @relation("CreatedResources")
+  resourceRatings   ResourceRating[]
+  reports           Report[]
+  studentAssignments StudentProfessional[]
+  refreshTokens     RefreshToken[]
+
+  @@index([email])
+  @@index([specialization])
+  @@map("professionals")
+}
+
+model RefreshToken {
+  id              String        @id @default(uuid())
+  token           String        @unique
+  professionalId  String
+  professional    Professional  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  expiresAt       DateTime
+  createdAt       DateTime      @default(now())
+
+  @@index([token])
+  @@index([professionalId])
+  @@map("refresh_tokens")
+}
+
+// ============================================================
+// STUDENT PROFILES
+// ============================================================
+
+model Student {
+  id                    String          @id @default(uuid())
+  firstName             String
+  lastName              String
+  dateOfBirth           DateTime
+  ageGroup              AgeGroup
+  autismLevel           AutismLevel
+  gender                String?
+  photoUrl              String?
+  guardianName          String
+  guardianPhone         String
+  guardianEmail         String?
+  address               String?
+  enrollmentDate        DateTime        @default(now())
+  isActive              Boolean         @default(true)
+
+  // Clinical details
+  diagnosisDate         DateTime?
+  diagnosisDetails      String?
+  medications           String?
+  allergies             String?
+  emergencyContact      String?
+  emergencyPhone        String?
+
+  // Characteristics
+  sensoryProfile        Json?           // Sensory characteristics JSON
+  communicationProfile  Json?           // Communication characteristics JSON
+  behavioralProfile     Json?           // Behavioral characteristics JSON
+  strengths             String[]
+  challenges            String[]
+  interests             String[]
+
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  // Relations
+  sessions              Session[]
+  goals                 Goal[]
+  milestones            Milestone[]
+  documents             Document[]
+  notes                 Note[]
+  reports               Report[]
+  professionals         StudentProfessional[]
+
+  @@index([firstName, lastName])
+  @@index([ageGroup])
+  @@index([autismLevel])
+  @@map("students")
+}
+
+model StudentProfessional {
+  id              String        @id @default(uuid())
+  studentId       String
+  professionalId  String
+  student         Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  professional    Professional  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  isPrimary       Boolean       @default(false)
+  assignedAt      DateTime      @default(now())
+
+  @@unique([studentId, professionalId])
+  @@map("student_professionals")
+}
+
+model Document {
+  id          String    @id @default(uuid())
+  studentId   String
+  student     Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  fileUrl     String
+  fileType    String
+  fileSize    Int
+  uploadedAt  DateTime  @default(now())
+
+  @@index([studentId])
+  @@map("documents")
+}
+
+// ============================================================
+// SESSIONS & ACTIVITIES
+// ============================================================
+
+model Session {
+  id              String          @id @default(uuid())
+  studentId       String
+  professionalId  String
+  student         Student         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  professional    Professional    @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  title           String
+  description     String?
+  date            DateTime
+  startTime       DateTime
+  endTime         DateTime?
+  duration        Int?            // in minutes
+  status          SessionStatus   @default(SCHEDULED)
+  location        String?
+
+  // Session content
+  activitiesPerformed String?
+  targetSkills        String[]
+  methodsUsed         String[]
+  materialsUsed       String[]
+
+  // Evaluation
+  performanceRating   Int?         // 1-5
+  engagementLevel     Int?         // 1-5
+  behaviorNotes       String?
+  progressNotes       String?
+  challenges          String?
+  observations        String?
+
+  // AI-generated summary
+  aiSummary           String?
+
+  createdAt           DateTime     @default(now())
+  updatedAt           DateTime     @updatedAt
+
+  // Relations
+  attachments         SessionAttachment[]
+  goals               SessionGoal[]
+
+  @@index([studentId])
+  @@index([professionalId])
+  @@index([date])
+  @@index([status])
+  @@map("sessions")
+}
+
+model SessionAttachment {
+  id          String    @id @default(uuid())
+  sessionId   String
+  session     Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fileUrl     String
+  fileType    String
+  fileName    String
+  fileSize    Int
+  uploadedAt  DateTime  @default(now())
+
+  @@index([sessionId])
+  @@map("session_attachments")
+}
+
+model SessionGoal {
+  id          String    @id @default(uuid())
+  sessionId   String
+  goalId      String
+  session     Session   @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  goal        Goal      @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  progress    Int?      // percentage 0-100
+  notes       String?
+
+  @@unique([sessionId, goalId])
+  @@map("session_goals")
+}
+
+// ============================================================
+// GOALS & MILESTONES
+// ============================================================
+
+model Goal {
+  id              String          @id @default(uuid())
+  studentId       String
+  professionalId  String
+  student         Student         @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  professional    Professional    @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  title           String
+  description     String?
+  category        ResourceCategory
+  status          GoalStatus      @default(NOT_STARTED)
+  timeframe       GoalTimeframe
+  targetDate      DateTime?
+  startDate       DateTime        @default(now())
+  completedDate   DateTime?
+
+  // Progress tracking
+  currentProgress Int             @default(0) // 0-100
+  targetValue     Int?
+  currentValue    Int?
+  unit            String?
+
+  // Criteria
+  successCriteria String?
+  baselineData    String?
+
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  milestones      Milestone[]
+  sessionGoals    SessionGoal[]
+
+  @@index([studentId])
+  @@index([professionalId])
+  @@index([status])
+  @@index([category])
+  @@map("goals")
+}
+
+model Milestone {
+  id          String      @id @default(uuid())
+  studentId   String
+  goalId      String?
+  student     Student     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  goal        Goal?       @relation(fields: [goalId], references: [id], onDelete: SetNull)
+
+  title       String
+  description String?
+  category    ResourceCategory
+  achieved    Boolean     @default(false)
+  achievedDate DateTime?
+  expectedDate DateTime?
+  evidence    String?
+
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([studentId])
+  @@index([goalId])
+  @@map("milestones")
+}
+
+// ============================================================
+// RESOURCES & MATERIALS
+// ============================================================
+
+model Resource {
+  id              String            @id @default(uuid())
+  createdById     String
+  createdBy       Professional      @relation("CreatedResources", fields: [createdById], references: [id])
+
+  title           String
+  description     String
+  content         String            // Rich text content
+  type            ResourceType
+  category        ResourceCategory
+  difficultyLevel DifficultyLevel
+  ageGroups       AgeGroup[]
+  autismLevels    AutismLevel[]
+  targetSkills    String[]
+  materials       String[]
+  duration        Int?              // in minutes
+  instructions    String?
+
+  // Media
+  imageUrl        String?
+  attachments     String[]
+
+  // AI metadata
+  aiGenerated     Boolean           @default(false)
+  aiTags          String[]
+
+  isPublished     Boolean           @default(true)
+  isTemplate      Boolean           @default(false)
+
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  // Relations
+  ratings         ResourceRating[]
+
+  @@index([category])
+  @@index([type])
+  @@index([difficultyLevel])
+  @@map("resources")
+}
+
+model ResourceRating {
+  id              String        @id @default(uuid())
+  resourceId      String
+  professionalId  String
+  resource        Resource      @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  professional    Professional  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+  rating          Int           // 1-5
+  comment         String?
+  createdAt       DateTime      @default(now())
+
+  @@unique([resourceId, professionalId])
+  @@map("resource_ratings")
+}
+
+// ============================================================
+// NOTES & COLLABORATION
+// ============================================================
+
+model Note {
+  id              String        @id @default(uuid())
+  studentId       String
+  professionalId  String
+  student         Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  professional    Professional  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  title           String
+  content         String
+  isShared        Boolean       @default(false)
+  isPinned        Boolean       @default(false)
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([studentId])
+  @@index([professionalId])
+  @@map("notes")
+}
+
+model Message {
+  id          String        @id @default(uuid())
+  senderId    String
+  receiverId  String
+  sender      Professional  @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver    Professional  @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  subject     String?
+  content     String
+  isRead      Boolean       @default(false)
+  readAt      DateTime?
+
+  createdAt   DateTime      @default(now())
+
+  @@index([senderId])
+  @@index([receiverId])
+  @@index([isRead])
+  @@map("messages")
+}
+
+model Notification {
+  id              String            @id @default(uuid())
+  professionalId  String
+  professional    Professional      @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  type            NotificationType
+  title           String
+  message         String
+  data            Json?
+  isRead          Boolean           @default(false)
+  readAt          DateTime?
+
+  createdAt       DateTime          @default(now())
+
+  @@index([professionalId])
+  @@index([isRead])
+  @@map("notifications")
+}
+
+// ============================================================
+// REPORTS
+// ============================================================
+
+model Report {
+  id              String        @id @default(uuid())
+  studentId       String
+  professionalId  String
+  student         Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  professional    Professional  @relation(fields: [professionalId], references: [id], onDelete: Cascade)
+
+  title           String
+  type            String        // monthly, quarterly, annual
+  periodStart     DateTime
+  periodEnd       DateTime
+  content         Json          // Structured report data
+  aiAnalysis      String?       // AI-generated insights
+  fileUrl         String?       // Generated PDF/DOCX URL
+
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([studentId])
+  @@index([professionalId])
+  @@index([type])
+  @@map("reports")
+}
+
+// ============================================================
+// AUDIT LOG
+// ============================================================
+
+model AuditLog {
+  id              String        @id @default(uuid())
+  professionalId  String?
+  professional    Professional? @relation(fields: [professionalId], references: [id], onDelete: SetNull)
+
+  action          AuditAction
+  entity          String        // Table name
+  entityId        String?       // Record ID
+  details         Json?         // Additional details
+  ipAddress       String?
+  userAgent       String?
+
+  createdAt       DateTime      @default(now())
+
+  @@index([professionalId])
+  @@index([action])
+  @@index([entity])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
